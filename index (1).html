@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>逢甲午餐吃什麼轉盤</title>
+<style>
+:root{color-scheme:light;--bg:#fff6cf;--card:#fff;--ink:#23264a;--red:#e8412c;--line:#23264a;--dim:#666a85}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#1c1e38;--card:#2a2d4f;--ink:#fff6e0;--line:#8d91bd;--dim:#b4b7d6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Microsoft JhengHei","PingFang TC",sans-serif}
+main{max-width:960px;margin:auto;padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+header{grid-column:1/-1;text-align:center}
+h1{margin:0 0 8px;font-size:clamp(1.6rem,6vw,2.6rem)}
+h2{font-size:1.1rem;margin:0 0 8px}
+@media(max-width:720px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:14px;margin-bottom:16px}
+button,input[type=text]{font:inherit;color:inherit;border:2px solid var(--line);border-radius:10px;background:var(--card);padding:6px 12px}
+button{cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button.on,.go{background:var(--red);color:#fff;font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0;justify-content:center}
+.row input[type=text]{flex:1;min-width:0}
+.stage{position:relative;max-width:440px;margin:auto}
+.stage::before{content:"";position:absolute;top:-4px;left:50%;margin-left:-14px;border:14px solid transparent;border-top:28px solid var(--ink);z-index:1}
+svg{width:100%;display:block}
+#wheel{transition:transform 4s cubic-bezier(.15,.7,.1,1)}
+.go{font-size:1.3rem;padding:10px 40px}
+#result{font-size:1.5rem;font-weight:700;text-align:center;min-height:2.2em}
+.msg{color:var(--red);font-weight:700;text-align:center;min-height:1.5em;margin:4px 0}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed var(--line)}
+li span{flex:1;min-width:8em;overflow-wrap:anywhere}
+li button{padding:2px 8px}
+small{color:var(--dim)}
+a{color:inherit}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>逢甲午餐吃什麼？</h1>
+  <div class="row">
+    <input type="text" id="want" placeholder="例如：我想吃拉麵" aria-label="想吃什麼">
+    <button id="ask">幫我推薦</button>
+  </div>
+  <div class="row" id="cats"></div>
+  <p class="msg" id="askMsg" role="status"></p>
+</header>
+<div>
+  <div class="stage"><svg viewBox="-102 -102 204 204" role="img" aria-label="午餐轉盤"><g id="wheel"></g></svg></div>
+  <div class="row"><button class="go" id="spin">開始轉</button></div>
+  <div class="row"><label><input type="checkbox" id="exclude"> 排除最近吃過的 2 家</label></div>
+  <p class="msg" id="spinMsg" role="status"></p>
+  <div id="result" aria-live="polite"></div>
+</div>
+<div>
+  <section>
+    <h2 id="listTitle"></h2>
+    <div class="row"><input type="text" id="name" placeholder="新增店名（1–12 字）" aria-label="店名"><button id="add">新增</button></div>
+    <p class="msg" id="listMsg" role="status"></p>
+    <ul id="list"></ul>
+    <small>預設店家整理自網路食記，營業狀況請自行確認。</small>
+  </section>
+  <section>
+    <h2>抽選紀錄</h2>
+    <ul id="history"></ul>
+    <div class="row"><button id="clear">清除紀錄</button></div>
+  </section>
+</div>
+</main>
+<script>
+const CATS=['拉麵','炒飯','牛肉麵','便當','義大利麵','咖哩'];
+const COLORS=['#ffc62e','#ff7a59','#7ed3a2','#8ec9ff','#f7a8d0','#c9b6ff'];
+const DEFAULTS=[['大吉拉麵',['拉麵']],['川田屋',['拉麵']],['鐵人炒飯',['炒飯']],['珍膳坊牛肉麵',['牛肉麵','炒飯']],['大豐爌肉飯',['便當']],['瑰覓 Gui Mi',['義大利麵']],['亞丁尼義式麵屋',['義大利麵']],['SP夏帕義大利麵',['義大利麵']],['村口微光',['咖哩']]].map((d,i)=>({id:'d'+i,name:d[0],cats:d[1]}));
+const $=id=>document.getElementById(id);
+const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
+const map=q=>{const a=el('a','地圖');a.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('逢甲 '+q);a.target='_blank';a.rel='noopener';return a};
+
+let storageBad=false;
+function load(key,def,ok){
+  try{const s=localStorage.getItem(key);if(s===null)return def;const v=JSON.parse(s);return ok(v)?v:def}
+  catch(e){storageBad=true;return def}
+}
+const arrayOf=test=>v=>Array.isArray(v)&&v.every(x=>x&&test(x));
+let shops=load('wheel.shops',DEFAULTS,arrayOf(s=>typeof s.id==='string'&&typeof s.name==='string'&&Array.isArray(s.cats)));
+let hist=load('wheel.history',[],arrayOf(h=>typeof h.itemId==='string'&&typeof h.name==='string'&&typeof h.time==='number'));
+let exclude=load('wheel.exclude',false,v=>typeof v==='boolean');
+let cat=CATS[0],spinning=false,angle=0,confirmClear=false;
+
+function save(){
+  try{
+    localStorage.setItem('wheel.shops',JSON.stringify(shops));
+    localStorage.setItem('wheel.history',JSON.stringify(hist));
+    localStorage.setItem('wheel.exclude',JSON.stringify(exclude));
+  }catch(e){$('listMsg').textContent='無法儲存，重開網頁後變更可能消失。'}
+}
+const current=()=>shops.filter(s=>s.cats.includes(cat));
+const skipped=s=>exclude&&hist.slice(0,2).some(h=>h.itemId===s.id);
+
+function check(name,selfId){
+  if(!name)return '請輸入店名。';
+  if([...name].length>12)return '店名最多 12 個字。';
+  if(current().some(s=>s.id!==selfId&&s.name===name))return '清單裡已經有這家了。';
+  if(selfId&&shops.some(s=>s.id!==selfId&&s.name===name))return '其他類型已有同名店家。';
+  return '';
+}
+function add(){
+  if(spinning)return;
+  const name=$('name').value.trim();
+  const err=check(name)||(current().length>=20?'每類最多 20 家。':'');
+  $('listMsg').textContent=err;
+  if(err)return;
+  const same=shops.find(s=>s.name===name);
+  if(same)same.cats.push(cat);else shops.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),name,cats:[cat]});
+  $('name').value='';save();render();
+}
+function edit(s,li){
+  const input=el('input'),ok=el('button','儲存'),no=el('button','取消');
+  input.type='text';input.value=s.name;input.setAttribute('aria-label','新店名');
+  ok.onclick=()=>{
+    const name=input.value.trim(),err=check(name,s.id);
+    if(!err){s.name=name;save();render()}else renderList();
+    $('listMsg').textContent=err;
+  };
+  no.onclick=renderList;
+  input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)ok.onclick()};
+  li.replaceChildren(input,ok,no);input.focus();
+}
+function remove(s){
+  s.cats=s.cats.filter(c=>c!==cat);
+  shops=shops.filter(x=>x.cats.length);
+  $('listMsg').textContent='';save();render();
+}
+
+function svg(tag,attrs){
+  const e=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for(const k in attrs)e.setAttribute(k,attrs[k]);
+  return e;
+}
+function drawWheel(){
+  const list=current(),g=$('wheel'),n=list.length,step=360/(n||1);
+  g.replaceChildren();
+  g.style.transition='none';g.style.transform='rotate(0deg)';angle=0;
+  const pt=d=>{const r=(d-90)*Math.PI/180;return (98*Math.cos(r))+' '+(98*Math.sin(r))};
+  list.forEach((s,i)=>{
+    const fill=skipped(s)?'#c4c4cc':COLORS[(i===n-1&&n%6===1&&n>1)?2:i%6];
+    const style={fill,stroke:'#23264a','stroke-width':1};
+    g.append(n===1?svg('circle',{r:98,...style}):svg('path',{d:`M0 0L${pt(i*step)}A98 98 0 ${step>180?1:0} 1 ${pt((i+1)*step)}Z`,...style}));
+    const t=svg('text',{x:92,y:0,'text-anchor':'end','dominant-baseline':'middle','font-size':Math.min(9,68/[...s.name].length),'font-weight':700,fill:'#23264a',transform:`rotate(${(i+.5)*step-90})`});
+    t.textContent=s.name;g.append(t);
+  });
+  if(!n)g.append(svg('circle',{r:98,fill:'#ddd'}));
+  g.append(svg('circle',{r:14,fill:'#fff',stroke:'#23264a','stroke-width':3}));
+}
+
+function renderList(){
+  const list=current();
+  $('listTitle').textContent=`${cat}口袋名單（${list.length} 家）`;
+  $('list').replaceChildren(...list.map(s=>{
+    const li=el('li'),name=el('span',s.name),b=el('button','修改'),d=el('button','刪除');
+    if(skipped(s))name.append(el('small','（本次不抽）'));
+    b.onclick=()=>edit(s,li);d.onclick=()=>remove(s);
+    li.append(name,map(s.name),b,d);return li;
+  }));
+  if(!list.length)$('list').append(el('li','這一類還沒有店家，在上面新增一家吧。'));
+}
+function renderHistory(){
+  $('history').replaceChildren(...hist.map(h=>{
+    const li=el('li');
+    li.append(el('span',h.name),el('small',new Date(h.time).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})));
+    return li;
+  }));
+  if(!hist.length)$('history').append(el('li','還沒有紀錄，轉一次看看。'));
+  confirmClear=false;$('clear').textContent='清除紀錄';$('clear').disabled=!hist.length;
+}
+function renderCats(){
+  $('cats').replaceChildren(...CATS.map(c=>{
+    const b=el('button',c);b.className=c===cat?'on':'';
+    b.setAttribute('aria-pressed',c===cat);
+    b.onclick=()=>choose(c);return b;
+  }));
+}
+function render(){renderCats();drawWheel();renderList();renderHistory()}
+function choose(c){
+  cat=c;
+  for(const id of ['askMsg','spinMsg','listMsg','result'])$(id).textContent='';
+  render();
+}
+function ask(){
+  if(spinning)return;
+  const text=$('want').value.trim();
+  if(!text){$('askMsg').textContent='請先輸入想吃什麼。';return}
+  const q=text.replaceAll('咖喱','咖哩'),hit=CATS.find(c=>q.includes(c));
+  if(hit){choose(hit);return}
+  $('askMsg').replaceChildren('沒有符合的類型，改用地圖找找看：',map(text));
+}
+function lock(on){
+  spinning=on;
+  document.querySelectorAll('button,input').forEach(e=>e.disabled=on);
+}
+function spin(){
+  if(spinning)return;
+  const list=current(),pool=list.filter(s=>!skipped(s));
+  $('result').textContent='';
+  const err=list.length<2?'至少要有 2 家才能轉，請先新增店家。':!pool.length?'店家都被排除了，請取消勾選「排除最近吃過的」。':'';
+  $('spinMsg').textContent=err;
+  if(err)return;
+  drawWheelKeep();
+  const pick=pool[Math.floor(Math.random()*pool.length)],i=list.indexOf(pick),step=360/list.length;
+  const off=((-(i+.5)*step-angle)%360+360)%360;
+  angle+=1800+off;
+  lock(true);
+  const g=$('wheel');
+  g.style.transition='';g.style.transform=`rotate(${angle}deg)`;
+  setTimeout(()=>{
+    hist=[{itemId:pick.id,name:pick.name,time:Date.now()},...hist].slice(0,10);
+    save();lock(false);
+    renderList();renderHistory();
+    $('result').replaceChildren(`今天吃 ${pick.name}！ `,map(pick.name));
+  },4100);
+}
+// 上一輪之後排除名單可能改變：重畫顏色，再回到原本角度
+function drawWheelKeep(){
+  const a=angle%360;
+  drawWheel();
+  angle=a;
+  const g=$('wheel');
+  g.style.transform=`rotate(${a}deg)`;
+  g.getBoundingClientRect();
+}
+
+$('ask').onclick=ask;
+$('add').onclick=add;
+$('spin').onclick=spin;
+$('want').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)ask()};
+$('name').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)add()};
+$('exclude').checked=exclude;
+$('exclude').onchange=e=>{exclude=e.target.checked;$('spinMsg').textContent='';save();drawWheel();renderList()};
+$('clear').onclick=()=>{
+  if(!confirmClear){confirmClear=true;$('clear').textContent='再按一次確認清除';return}
+  hist=[];save();render();
+};
+render();
+if(storageBad)$('listMsg').textContent='讀不到已儲存的資料，目前使用預設值。';
+</script>
+</body>
+</html>
